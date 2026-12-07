@@ -64,7 +64,7 @@ tr.hd td{background:var(--card);padding-top:14px;color:var(--teal)}
     <h2>Pick list</h2>
     <table class="stack"><thead><tr><th>#</th><th>Orders</th><th>Label pages</th><th>Items in box</th></tr></thead><tbody id="rows"></tbody></table>
   </section>
-  <p class="note">Sequence: Courier → 30ml Car Perfumes → Combos (Aroma Galore, Fruity Punch, Divine Luxury, Arabian Desert) → Discovery Sets (10ml) → Gift Sets → Home Fragrance (Ice Cream Sprays) → Mixed orders (more than one category) → Check manually. Inside each category, the same items and quantity sit together, biggest groups first. Free items (like Magic Charcoal) ride along with the order. Labels that run onto a second page stay together, and unreadable labels go to "Check manually" at the end, never dropped.</p>
+  <p class="note">Sequence: Courier → 30ml Car Perfumes → Combos (Aroma Galore, Fruity Punch, Divine Luxury, Arabian Desert) → Discovery Sets (10ml) → Gift Sets → Home Fragrance (Ice Cream Sprays) → Mixed orders (more than one category) → Check manually. Inside each category, the same items and quantity sit together, biggest groups first. Free items (like Magic Charcoal) ride along with the order. Labels that run onto a second page stay together, and unreadable labels go to "Check manually" at the end, never dropped.<span id="upd"></span></p>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -93,7 +93,19 @@ const PLAN=(()=>{
     ['Home Fragrance (Ice Cream Spray)',/ice ?cream|home fragrance|diffuser|reed|room spray|candle/i],
     ['Combo',/combo|aroma galore|fruity punch|divine luxury|arabian desert/i]];
   const ML='30ml Car Perfume';
-  const catOf=n=>{for(const [c,re] of CATS)if(re.test(n))return c;return ML};
+  // extra names read daily from the website (categories.json); built-in rules win
+  let EXTRA=[],PERF=new Set();
+  const norm=s=>String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+  function setExtra(d){
+    EXTRA=[];PERF=new Set((d.perfumes||[]).map(norm));
+    for(const [c,names] of Object.entries(d.categories||{}))for(const n of names){const k=norm(n);if(k&&!PERF.has(k))EXTRA.push([c,k])}
+    EXTRA.sort((a,b)=>b[1].length-a[1].length);
+  }
+  const catOf=n=>{
+    for(const [c,re] of CATS)if(re.test(n))return c;
+    const k=norm(n);
+    if(!PERF.has(k))for(const [c,e] of EXTRA)if((' '+k+' ').includes(' '+e+' '))return c;
+    return ML};
   const SECTIONS=[ML,'Combo','Discovery Set','Gift Set','Home Fragrance (Ice Cream Spray)','Mixed'];
   const CHECK='Check manually';
   // pages: array (one per PDF page) of text lines, top to bottom
@@ -155,9 +167,10 @@ const PLAN=(()=>{
     const ok=order.length===pages.length&&seen.size===pages.length;
     return {labels:labels.filter(l=>!l.bad).length,checks:labels.filter(l=>l.bad).length,rows,order,probs,ok,couriers:couriers.filter(c=>c!==CHECK)};
   }
-  return {plan};
+  return {plan,setExtra};
 })();
 /*PLAN-END*/
+fetch('categories.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(d=>{if(d){PLAN.setExtra(d);const u=$('upd');if(u)u.textContent=' Product list from website updated '+d.updated+'.'}}).catch(()=>{});
 
 async function pageLines(page){
   const tc=await page.getTextContent();
