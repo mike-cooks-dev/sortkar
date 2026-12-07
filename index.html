@@ -45,7 +45,7 @@ tr.hd td{background:var(--card);padding-top:14px;color:var(--teal)}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
 <main class="band">
   <h1>SortKar</h1>
-  <p class="lead">Drop the Shiprocket labels PDF. Labels with the exact same items and quantity come together, biggest groups first. Sorted by courier, then 30ml orders, then Discovery Sets separately. The PDF never leaves this computer.</p>
+  <p class="lead">Drop the Shiprocket labels PDF. SortKar puts every label in sequence: courier first, then category, then orders with the exact same items and quantity together. The PDF never leaves this computer.</p>
 
   <label class="drop" id="drop">
     <input type="file" id="file" accept="application/pdf">
@@ -64,7 +64,7 @@ tr.hd td{background:var(--card);padding-top:14px;color:var(--teal)}
     <h2>Pick list</h2>
     <table class="stack"><thead><tr><th>#</th><th>Orders</th><th>Label pages</th><th>Items in box</th></tr></thead><tbody id="rows"></tbody></table>
   </section>
-  <p class="note">Order: courier → 30ml orders → Discovery Set orders → Mixed (30ml + Discovery). Same items and quantity sit together, biggest groups first. Labels that run onto a second page stay together. Unreadable labels go to "Check manually" at the end, never dropped.</p>
+  <p class="note">Sequence: Courier → 30ml perfumes → Discovery Sets (10ml) → Gift Sets → Home Fragrances → Mixed orders (more than one category) → Check manually. Inside each category, the same items and quantity sit together, biggest groups first. Free items (like Magic Charcoal) ride along with the order. Labels that run onto a second page stay together, and unreadable labels go to "Check manually" at the end, never dropped.</p>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
@@ -85,7 +85,9 @@ if(window.claude&&claude.use)claude.use('downloads').then(d=>{dl=d||local}).catc
 const PLAN=(()=>{
   const HEADER='ItemNameSKUQtyAmount';
   const LINE=/^(.+?) (\S+) (\d+) Rs\.\s*([\d,]+(?:\.\d+)?)/;
-  const SECTIONS=['30ml','Discovery Set','Mixed (30ml + Discovery)'];
+  const CATS=[['Discovery Set',/discovery/i],['Gift Set',/gift|hamper|combo box/i],['Home Fragrance',/home|diffuser|reed|room|candle|car freshener|car perfume|linen|air freshener/i]];
+  const catOf=n=>{for(const [c,re] of CATS)if(re.test(n))return c;return '30ml'};
+  const SECTIONS=['30ml','Discovery Set','Gift Set','Home Fragrance','Mixed'];
   const CHECK='Check manually';
   // pages: array (one per PDF page) of text lines, top to bottom
   function plan(pages){
@@ -114,9 +116,9 @@ const PLAN=(()=>{
       let sec=CHECK;
       if(!lb.bad){
         const names=Object.keys(lb.items);
-        const ds=names.some(n=>/^Discovery Set/i.test(n));
-        const ml=names.some(n=>!/^Discovery Set/i.test(n)&&lb.paid[n]);
-        sec=ds&&ml?SECTIONS[2]:ds?SECTIONS[1]:SECTIONS[0];
+        const paidCats=new Set(names.filter(n=>lb.paid[n]).map(catOf));
+        const cats=paidCats.size?paidCats:new Set(names.map(catOf));
+        sec=cats.size>1?'Mixed':[...cats][0];
       }
       const k=Object.keys(lb.items).sort().map(n=>`${n} x${lb.items[n]}`).join(' + ')||'(unreadable)';
       if(!tree.has(lb.courier))tree.set(lb.courier,new Map());
