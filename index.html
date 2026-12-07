@@ -38,6 +38,7 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);verti
 th{font-size:13px;color:var(--mut);font-weight:600}
 td.n{text-align:right;font-weight:700;white-space:nowrap}td.pg{white-space:nowrap;color:var(--mut)}
 .prob{background:color-mix(in srgb,var(--acc) 14%,var(--bg));border-radius:10px;padding:12px 16px;margin:0 0 20px;font-size:14px}
+tr.hd.att td{color:var(--acc)}
 tr.hd td{background:var(--card);padding-top:14px;color:var(--teal)}
 .note{color:var(--mut);font-size:13px;margin-top:28px}
 [hidden]{display:none!important}
@@ -64,7 +65,7 @@ tr.hd td{background:var(--card);padding-top:14px;color:var(--teal)}
     <h2>Pick list</h2>
     <table class="stack"><thead><tr><th>#</th><th>Orders</th><th>Label pages</th><th>Items in box</th></tr></thead><tbody id="rows"></tbody></table>
   </section>
-  <p class="note">Sequence: Courier → 30ml Car Perfumes → Combos (Aroma Galore, Fruity Punch, Divine Luxury, Arabian Desert) → Discovery Sets (10ml) → Gift Sets → Home Fragrance (Ice Cream Sprays) → Mixed orders (more than one category) → Check manually. Inside each category, the same items and quantity sit together, biggest groups first. Free items (like Magic Charcoal) ride along with the order. Labels that run onto a second page stay together, and unreadable labels go to "Check manually" at the end, never dropped. Paid 30ml/Combo orders where Shiprocket missed the free Magic Charcoal are flagged (Rs 1 replacement orders skipped). Item quantities are double-checked against the label's piece count.<span id="upd"></span></p>
+  <p class="note">Sequence: Courier → 30ml Car Perfumes → Combos (Aroma Galore, Fruity Punch, Divine Luxury, Arabian Desert) → Discovery Sets (10ml) → Gift Sets → Home Fragrance (Ice Cream Sprays) → Mixed orders (more than one category) → Check manually. Inside each category, the same items and quantity sit together, biggest groups first. Free items (like Magic Charcoal) ride along with the order. Labels that run onto a second page stay together, and unreadable labels go to "Check manually" at the end, never dropped. Paid 30ml/Combo orders where Shiprocket missed the free Magic Charcoal, and labels showing Magic Charcoal more than once, go to "⚠ Needs attention" at the end of each courier (Rs 1 replacement orders skipped). Item quantities are double-checked against the label's piece count.<span id="upd"></span></p>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -106,7 +107,8 @@ const PLAN=(()=>{
     const k=norm(n);
     if(!PERF.has(k))for(const [c,e] of EXTRA)if((' '+k+' ').includes(' '+e+' '))return c;
     return ML};
-  const SECTIONS=[ML,'Combo','Discovery Set','Gift Set','Home Fragrance (Ice Cream Spray)','Mixed'];
+  const ATT='⚠ Needs attention';
+  const SECTIONS=[ML,'Combo','Discovery Set','Gift Set','Home Fragrance (Ice Cream Spray)','Mixed',ATT];
   const CHECK='Check manually';
   // pages: array (one per PDF page) of text lines, top to bottom
   function plan(pages){
@@ -150,9 +152,11 @@ const PLAN=(()=>{
         // Total Rs 1 (or less) = replacement order, no charcoal needed.
         const needsMC=[...paidCats].some(c=>c===ML||c==='Combo');
         const replacement=lb.total!==null&&lb.total<=1;
-        if(needsMC&&!replacement&&!names.some(n=>/magic charcoal/i.test(n))){lb.items['Magic Charcoal']=1;lb.addMC=true}
+        if(needsMC&&!replacement&&!names.some(n=>/magic charcoal/i.test(n))){lb.addMC=true;sec=ATT;lb.note='ADD Magic Charcoal (missing on label)'}
+        const mcq=names.filter(n=>/magic charcoal/i.test(n)).reduce((a,n)=>a+lb.items[n],0);
+        if(mcq>=2){lb.dblMC=true;sec=ATT;lb.note='CHECK: Magic Charcoal x'+mcq+' on label'}
       }
-      const k=Object.keys(lb.items).sort().map(n=>`${n} x${lb.items[n]}`).join(' + ')||'(unreadable)';
+      const k=(lb.note?lb.note+' → ':'')+(Object.keys(lb.items).sort().map(n=>`${n} x${lb.items[n]}`).join(' + ')||'(unreadable)');
       if(!tree.has(lb.courier))tree.set(lb.courier,new Map());
       const s=tree.get(lb.courier);if(!s.has(sec))s.set(sec,new Map());
       const g=s.get(sec);if(!g.has(k))g.set(k,[]);g.get(k).push(lb);
@@ -179,7 +183,7 @@ const PLAN=(()=>{
     // safety: every page exactly once
     const seen=new Set(order);
     const ok=order.length===pages.length&&seen.size===pages.length;
-    const addMC=labels.filter(l=>l.addMC).map(l=>({page:l.at,oid:l.oid})).sort((a,b)=>a.page-b.page);
+    const addMC=labels.filter(l=>l.addMC||l.dblMC).map(l=>({page:l.at,oid:l.oid,note:l.note})).sort((a,b)=>a.page-b.page);
     return {addMC,labels:labels.filter(l=>!l.bad).length,checks:labels.filter(l=>l.bad).length,rows,order,probs,ok,couriers:couriers.filter(c=>c!==CHECK)};
   }
   return {plan,setExtra};
@@ -265,9 +269,9 @@ function show(r){
   $('sum').innerHTML=`<div>${r.labels}<small>orders</small></div><div>${r.couriers.length}<small>couriers</small></div><div>${r.pages}<small>label pages</small></div>`+(r.checks?`<div style="color:var(--acc)">${r.checks}<small>check manually</small></div>`:'');
   let i=0;
   $('rows').innerHTML=r.rows.map(s=>s.head
-    ?`<tr class="hd"><td colspan="4"><b>${esc(s.head)}</b> · ${s.cnt} orders · pages ${s.a}–${s.b}</td></tr>`
-    :`<tr><td>${++i}</td><td class="n">${s.cnt}</td><td class="pg">${s.a===s.b?s.a:s.a+'–'+s.b}</td><td>${esc(s.k)}${s.mc?`<br><b style="color:var(--acc)">${s.mc} of these: Magic Charcoal missing on label, add it</b>`:''}</td></tr>`).join('');
-  const mcBox=r.addMC.length?`<div class="prob"><b>Add Magic Charcoal (${r.addMC.length} orders, Shiprocket missed it on the label):</b><br>${r.addMC.map(x=>`Page ${x.page} · Order ${esc(x.oid)}`).join('<br>')}</div>`:'';
+    ?`<tr class="hd${s.head.includes('⚠')?' att':''}"><td colspan="4"><b>${esc(s.head)}</b> · ${s.cnt} orders · pages ${s.a}–${s.b}</td></tr>`
+    :`<tr><td>${++i}</td><td class="n">${s.cnt}</td><td class="pg">${s.a===s.b?s.a:s.a+'–'+s.b}</td><td>${esc(s.k)}</td></tr>`).join('');
+  const mcBox=r.addMC.length?`<div class="prob"><b>⚠ ${r.addMC.length} labels need attention. They are printed in the "Needs attention" section at the end of each courier:</b><br>${r.addMC.map(x=>`Page ${x.page} · Order ${esc(x.oid)} · ${esc(x.note)}`).join('<br>')}</div>`:'';
   $('probs').innerHTML=mcBox+(r.probs.length?`<div class="prob"><b>Check these pages (they are in the "Check manually" section at the end):</b><br>${r.probs.slice(0,30).map(esc).join('<br>')}</div>`:'');
   $('out').hidden=false;
 }
@@ -280,7 +284,7 @@ $('dl').addEventListener('click',async()=>{
 $('copy').addEventListener('click',async()=>{
   if(!result)return;
   let i=0;
-  const t=result.rows.map(s=>s.head?`\n== ${s.head} (${s.cnt} orders, pages ${s.a}-${s.b}) ==`:`${++i}. ${s.cnt} orders (pages ${s.a}-${s.b}): ${s.k}${s.mc?` [${s.mc} need Magic Charcoal added]`:''}`).join('\n').trim()+(result.addMC.length?`\n\nADD MAGIC CHARCOAL:\n`+result.addMC.map(x=>`Page ${x.page} - Order ${x.oid}`).join('\n'):'');
+  const t=result.rows.map(s=>s.head?`\n== ${s.head} (${s.cnt} orders, pages ${s.a}-${s.b}) ==`:`${++i}. ${s.cnt} orders (pages ${s.a}-${s.b}): ${s.k}`).join('\n').trim()+(result.addMC.length?`\n\nNEEDS ATTENTION:\n`+result.addMC.map(x=>`Page ${x.page} - Order ${x.oid} - ${x.note}`).join('\n'):'');
   try{await navigator.clipboard.writeText(t);status('Pick list copied.')}catch(e){status('Copy blocked by browser.',true)}
 });
 $('file').addEventListener('change',e=>{const f=[...e.target.files];e.target.value='';if(f.length)start(f)});
