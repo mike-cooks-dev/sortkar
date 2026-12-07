@@ -64,7 +64,7 @@ tr.hd td{background:var(--card);padding-top:14px;color:var(--teal)}
     <h2>Pick list</h2>
     <table class="stack"><thead><tr><th>#</th><th>Orders</th><th>Label pages</th><th>Items in box</th></tr></thead><tbody id="rows"></tbody></table>
   </section>
-  <p class="note">Sequence: Courier → 30ml Car Perfumes → Combos (Aroma Galore, Fruity Punch, Divine Luxury, Arabian Desert) → Discovery Sets (10ml) → Gift Sets → Home Fragrance (Ice Cream Sprays) → Mixed orders (more than one category) → Check manually. Inside each category, the same items and quantity sit together, biggest groups first. Free items (like Magic Charcoal) ride along with the order. Labels that run onto a second page stay together, and unreadable labels go to "Check manually" at the end, never dropped.<span id="upd"></span></p>
+  <p class="note">Sequence: Courier → 30ml Car Perfumes → Combos (Aroma Galore, Fruity Punch, Divine Luxury, Arabian Desert) → Discovery Sets (10ml) → Gift Sets → Home Fragrance (Ice Cream Sprays) → Mixed orders (more than one category) → Check manually. Inside each category, the same items and quantity sit together, biggest groups first. Free items (like Magic Charcoal) ride along with the order. Labels that run onto a second page stay together, and unreadable labels go to "Check manually" at the end, never dropped. Paid 30ml/Combo orders where Shiprocket missed the free Magic Charcoal are flagged (Rs 1 replacement orders skipped). Item quantities are double-checked against the label's piece count.<span id="upd"></span></p>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -126,8 +126,16 @@ const PLAN=(()=>{
         else if(/Rs\.\s*\d/.test(l)&&!/Total/i.test(l)){bad=true;probs.push(`Page ${i+1}: could not read "${l}"`)}
       }
       if(!Object.keys(items).length){bad=true;probs.push(`Page ${i+1}: no items read`)}
+      // quantity double-check: "Piece: N" must equal total qty read
+      const all=lines.join('\n');
+      const pc=all.match(/Piece:\s*(\d+)/);
+      const sumq=Object.values(items).reduce((a,q)=>a+q,0);
+      if(!bad&&pc&&+pc[1]!==sumq){bad=true;probs.push(`Page ${i+1}: quantity mismatch (label says ${pc[1]} pieces, items add up to ${sumq})`)}
+      const tm=all.match(/Total\s*Rs\.?\s*([\d,]+(?:\.\d+)?)/i);
+      const total=tm?+tm[1].replace(/,/g,''):null;
+      const oid=(all.match(/ORDER ID:\s*(\S+)/)||[])[1]||'';
       const courier=(lines[0]||'').trim()||'Unknown courier';
-      labels.push({pages:[i],items,paid,courier:bad?CHECK:courier,bad});
+      labels.push({pages:[i],items,paid,total,oid,courier:bad?CHECK:courier,bad});
     });
     // bucket: courier -> section -> combo
     const tree=new Map();
@@ -138,6 +146,11 @@ const PLAN=(()=>{
         const paidCats=new Set(names.filter(n=>lb.paid[n]).map(catOf));
         const cats=paidCats.size?paidCats:new Set(names.map(catOf));
         sec=cats.size>1?'Mixed':[...cats][0];
+        // Shiprocket glitch: paid 30ml/Combo order must carry free Magic Charcoal.
+        // Total Rs 1 (or less) = replacement order, no charcoal needed.
+        const needsMC=[...paidCats].some(c=>c===ML||c==='Combo');
+        const replacement=lb.total!==null&&lb.total<=1;
+        if(needsMC&&!replacement&&!names.some(n=>/magic charcoal/i.test(n))){lb.items['Magic Charcoal']=1;lb.addMC=true}
       }
       const k=Object.keys(lb.items).sort().map(n=>`${n} x${lb.items[n]}`).join(' + ')||'(unreadable)';
       if(!tree.has(lb.courier))tree.set(lb.courier,new Map());
@@ -156,8 +169,9 @@ const PLAN=(()=>{
         const hr=rows[rows.length-1];
         for(const [k,lbs] of groups){
           const a=n+1;
-          for(const lb of lbs)for(const p of lb.pages){order.push(p);n++}
-          rows.push({k,cnt:lbs.length,a,b:n});
+          let mc=0;
+          for(const lb of lbs){lb.at=n+1;if(lb.addMC)mc++;for(const p of lb.pages){order.push(p);n++}}
+          rows.push({k,cnt:lbs.length,a,b:n,mc});
         }
         hr.b=n;
       }
@@ -165,7 +179,8 @@ const PLAN=(()=>{
     // safety: every page exactly once
     const seen=new Set(order);
     const ok=order.length===pages.length&&seen.size===pages.length;
-    return {labels:labels.filter(l=>!l.bad).length,checks:labels.filter(l=>l.bad).length,rows,order,probs,ok,couriers:couriers.filter(c=>c!==CHECK)};
+    const addMC=labels.filter(l=>l.addMC).map(l=>({page:l.at,oid:l.oid})).sort((a,b)=>a.page-b.page);
+    return {addMC,labels:labels.filter(l=>!l.bad).length,checks:labels.filter(l=>l.bad).length,rows,order,probs,ok,couriers:couriers.filter(c=>c!==CHECK)};
   }
   return {plan,setExtra};
 })();
@@ -251,8 +266,9 @@ function show(r){
   let i=0;
   $('rows').innerHTML=r.rows.map(s=>s.head
     ?`<tr class="hd"><td colspan="4"><b>${esc(s.head)}</b> · ${s.cnt} orders · pages ${s.a}–${s.b}</td></tr>`
-    :`<tr><td>${++i}</td><td class="n">${s.cnt}</td><td class="pg">${s.a===s.b?s.a:s.a+'–'+s.b}</td><td>${esc(s.k)}</td></tr>`).join('');
-  $('probs').innerHTML=r.probs.length?`<div class="prob"><b>Check these pages (they are in the "Check manually" section at the end):</b><br>${r.probs.slice(0,30).map(esc).join('<br>')}</div>`:'';
+    :`<tr><td>${++i}</td><td class="n">${s.cnt}</td><td class="pg">${s.a===s.b?s.a:s.a+'–'+s.b}</td><td>${esc(s.k)}${s.mc?`<br><b style="color:var(--acc)">${s.mc} of these: Magic Charcoal missing on label, add it</b>`:''}</td></tr>`).join('');
+  const mcBox=r.addMC.length?`<div class="prob"><b>Add Magic Charcoal (${r.addMC.length} orders, Shiprocket missed it on the label):</b><br>${r.addMC.map(x=>`Page ${x.page} · Order ${esc(x.oid)}`).join('<br>')}</div>`:'';
+  $('probs').innerHTML=mcBox+(r.probs.length?`<div class="prob"><b>Check these pages (they are in the "Check manually" section at the end):</b><br>${r.probs.slice(0,30).map(esc).join('<br>')}</div>`:'');
   $('out').hidden=false;
 }
 
@@ -264,7 +280,7 @@ $('dl').addEventListener('click',async()=>{
 $('copy').addEventListener('click',async()=>{
   if(!result)return;
   let i=0;
-  const t=result.rows.map(s=>s.head?`\n== ${s.head} (${s.cnt} orders, pages ${s.a}-${s.b}) ==`:`${++i}. ${s.cnt} orders (pages ${s.a}-${s.b}): ${s.k}`).join('\n').trim();
+  const t=result.rows.map(s=>s.head?`\n== ${s.head} (${s.cnt} orders, pages ${s.a}-${s.b}) ==`:`${++i}. ${s.cnt} orders (pages ${s.a}-${s.b}): ${s.k}${s.mc?` [${s.mc} need Magic Charcoal added]`:''}`).join('\n').trim()+(result.addMC.length?`\n\nADD MAGIC CHARCOAL:\n`+result.addMC.map(x=>`Page ${x.page} - Order ${x.oid}`).join('\n'):'');
   try{await navigator.clipboard.writeText(t);status('Pick list copied.')}catch(e){status('Copy blocked by browser.',true)}
 });
 $('file').addEventListener('change',e=>{const f=[...e.target.files];e.target.value='';if(f.length)start(f)});
