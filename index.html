@@ -41,6 +41,7 @@ td.n{text-align:right;font-weight:700;white-space:nowrap}td.pg{white-space:nowra
 tr.hd.att td{color:var(--acc)}
 tr.hd td{background:var(--card);padding-top:14px;color:var(--teal)}
 .tot{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 18px;margin:0 0 26px;font-size:15px}.tot div{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:5px 0}.tot b{font-variant-numeric:tabular-nums}
+.opt{display:flex;gap:10px;align-items:center;margin:16px 0 0;font-size:15px;cursor:pointer}.opt input{width:20px;height:20px;accent-color:var(--teal)}
 .note{color:var(--mut);font-size:13px;margin-top:28px}
 [hidden]{display:none!important}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}}
@@ -54,6 +55,7 @@ tr.hd td{background:var(--card);padding-top:14px;color:var(--teal)}
     <b>Drop the labels PDF or ZIP here</b>
     <span>or click to choose a file</span>
   </label>
+  <label class="opt"><input type="checkbox" id="div" checked> Add a divider page before each group showing the label count (uses 1 extra sticker per group)</label>
   <p id="status" role="status">Loading tools…</p>
 
   <section id="out" hidden>
@@ -262,12 +264,26 @@ async function run(bytes,base){
     const src=await PDFLib.PDFDocument.load(bytes);
     if(src.getPageCount()!==total){status('Safety check failed: page count mismatch.',true);return}
     const outDoc=await PDFLib.PDFDocument.create();
-    (await outDoc.copyPages(src,r.order)).forEach(p=>outDoc.addPage(p));
-    if(outDoc.getPageCount()!==total){status('Safety check failed: output pages missing.',true);return}
+    const copied=await outDoc.copyPages(src,r.order);
+    const withDiv=$('div').checked;
+    const groups=r.rows.filter(x=>!x.head);
+    const pos=[];let pn=0,gi=0;
+    const font=withDiv?await outDoc.embedFont(PDFLib.StandardFonts.HelveticaBold):null;
+    const font2=withDiv?await outDoc.embedFont(PDFLib.StandardFonts.Helvetica):null;
+    const size=src.getPage(0).getSize();
+    for(const g of groups){
+      gi++;
+      if(withDiv){addDivider(outDoc,font,font2,size,g,gi,groups.length);pn++;g.pa=pn}else g.pa=pn+1;
+      for(let j=g.a-1;j<g.b;j++){outDoc.addPage(copied[j]);pn++;pos[j]=pn}
+      g.pb=pn;
+    }
+    let cur=null;for(const x of r.rows){if(x.head){cur=x;x.pa=null}else{if(cur.pa==null)cur.pa=x.pa;cur.pb=x.pb}}
+    r.addMC.forEach(x=>x.page=pos[x.page-1]);
+    if(outDoc.getPageCount()!==total+(withDiv?groups.length:0)){status('Safety check failed: output pages missing.',true);return}
     const outBytes=await outDoc.save();
-    result={base,name:base+'_SORTED.pdf',bytes:outBytes,src,...r,pages:total};
+    result={base,name:base+'_SORTED.pdf',bytes:outBytes,src,...r,pages:total,dividers:withDiv?groups.length:0};lastInput={bytes,base};
     show(result);
-    status(`Done. ${r.labels} labels sorted, all ${total} pages checked.`+(r.checks?` ${r.checks} need manual check.`:''));
+    status(`Done. ${r.labels} labels sorted, all ${total} pages checked.`+(withDiv?` ${groups.length} divider pages added.`:'')+(r.checks?` ${r.checks} need manual check.`:''));
   }catch(e){console.error(e);status('Could not read this PDF: '+(e.message||e),true)}
 }
 
@@ -275,13 +291,30 @@ function show(r){
   $('sum').innerHTML=`<div>${r.labels}<small>orders</small></div><div>${r.couriers.length}<small>couriers</small></div><div>${r.pages}<small>label pages</small></div>`+(r.checks?`<div style="color:var(--acc)">${r.checks}<small>check manually</small></div>`:'');
   let i=0;
   $('rows').innerHTML=r.rows.map(s=>s.head
-    ?`<tr class="hd${s.head.includes('⚠')?' att':''}"><td colspan="4"><b>${esc(s.head)}</b> · ${s.cnt} orders · pages ${s.a}–${s.b}</td></tr>`
-    :`<tr><td>${++i}</td><td class="n">${s.cnt}</td><td class="pg">${s.a===s.b?s.a:s.a+'–'+s.b}</td><td>${esc(s.k)}</td></tr>`).join('');
+    ?`<tr class="hd${s.head.includes('⚠')?' att':''}"><td colspan="4"><b>${esc(s.head)}</b> · ${s.cnt} orders · pages ${s.pa}–${s.pb}</td></tr>`
+    :`<tr><td>${++i}</td><td class="n">${s.cnt}</td><td class="pg">${s.pa===s.pb?s.pa:s.pa+'–'+s.pb}</td><td>${esc(s.k)}</td></tr>`).join('');
   const mcBox=r.addMC.length?`<div class="prob"><b>⚠ ${r.addMC.length} labels need attention. They are printed in the "Needs attention" section at the end of each courier:</b><br>${r.addMC.map(x=>`Page ${x.page} · Order ${esc(x.oid)} · ${esc(x.note)}`).join('<br>')}</div>`:'';
   $('probs').innerHTML=mcBox+(r.probs.length?`<div class="prob"><b>Check these pages (they are in the "Check manually" section at the end):</b><br>${r.probs.slice(0,30).map(esc).join('<br>')}</div>`:'');
   $('tot').innerHTML=Object.entries(r.totals).sort((a,b)=>b[1]-a[1]).map(([n,q])=>`<div><span>${esc(n)}</span><b>${q}</b></div>`).join('');
   $('out').hidden=false;
 }
+let lastInput=null;
+const ascii=s=>String(s).replace(/⚠/g,'!').replace(/→/g,'-').replace(/—/g,'-').normalize('NFD').replace(/[^\x20-\x7E]/g,'');
+function wrap(text,font,sz,maxW){const out=[];let line='';for(const w of text.split(' ')){const tr=line?line+' '+w:w;if(font.widthOfTextAtSize(tr,sz)>maxW&&line){out.push(line);line=w}else line=tr}if(line)out.push(line);return out}
+function addDivider(doc,fb,fr,size,g,gi,gn){
+  const pg=doc.addPage([size.width,size.height]);const W=size.width,H=size.height,m=W*0.08,mw=W-2*m;
+  pg.drawRectangle({x:m/2,y:m/2,width:W-m,height:H-m,borderWidth:3,borderColor:PDFLib.rgb(0,0,0)});
+  let y=H-m-W*0.16;
+  const big=W*0.17;pg.drawText(String(g.cnt),{x:m,y,size:big,font:fb});
+  pg.drawText(g.cnt===1?'LABEL':'LABELS',{x:m+fb.widthOfTextAtSize(String(g.cnt),big)+8,y,size:W*0.07,font:fb});
+  y-=W*0.1;
+  for(const l of wrap(ascii(g.sec),fb,W*0.055,mw)){pg.drawText(l,{x:m,y,size:W*0.055,font:fb});y-=W*0.07}
+  y-=W*0.03;
+  const parts=ascii(g.k).split(/ \+ | - (?=[A-Z])/);
+  for(const part of parts)for(const l of wrap(part,fr,W*0.05,mw)){if(y<m+W*0.12)break;pg.drawText(l,{x:m,y,size:W*0.05,font:fr});y-=W*0.064}
+  pg.drawText(`Group ${gi} of ${gn}  |  ${ascii(g.c)}`.slice(0,60),{x:m,y:m,size:W*0.035,font:fr});
+}
+$('div').addEventListener('change',()=>{if(lastInput)run(lastInput.bytes,lastInput.base)});
 const safe=s=>String(s).replace(/[\\/:*?"<>|⚠→]+/g,' ').replace(/\s+/g,' ').trim().slice(0,140);
 $('dlzip').addEventListener('click',async()=>{
   if(!result)return;
@@ -298,7 +331,7 @@ $('dlzip').addEventListener('click',async()=>{
       const doc=await PDFLib.PDFDocument.create();
       (await doc.copyPages(r.src,r.order.slice(g.a-1,g.b))).forEach(p=>doc.addPage(p));
       root.folder(safe(g.c)).folder(secNo[ck]+' '+safe(g.sec)).file(`${g.cnt} - ${safe(g.k)}.pdf`,await doc.save());
-      csv.push([g.c,g.sec,g.cnt,g.a+'-'+g.b,g.k]);
+      csv.push([g.c,g.sec,g.cnt,g.pa+'-'+g.pb,g.k]);
     }
     csv.push([]);csv.push(['Product','Total bottles']);
     Object.entries(r.totals).sort((a,b)=>b[1]-a[1]).forEach(([n,q])=>csv.push([n,q]));
@@ -320,7 +353,7 @@ $('dl').addEventListener('click',async()=>{
 $('copy').addEventListener('click',async()=>{
   if(!result)return;
   let i=0;
-  const t=result.rows.map(s=>s.head?`\n== ${s.head} (${s.cnt} orders, pages ${s.a}-${s.b}) ==`:`${++i}. ${s.cnt} orders (pages ${s.a}-${s.b}): ${s.k}`).join('\n').trim()+(result.addMC.length?`\n\nNEEDS ATTENTION:\n`+result.addMC.map(x=>`Page ${x.page} - Order ${x.oid} - ${x.note}`).join('\n'):'');
+  const t=result.rows.map(s=>s.head?`\n== ${s.head} (${s.cnt} orders, pages ${s.pa}-${s.pb}) ==`:`${++i}. ${s.cnt} orders (pages ${s.pa}-${s.pb}): ${s.k}`).join('\n').trim()+(result.addMC.length?`\n\nNEEDS ATTENTION:\n`+result.addMC.map(x=>`Page ${x.page} - Order ${x.oid} - ${x.note}`).join('\n'):'');
   try{await navigator.clipboard.writeText(t);status('Pick list copied.')}catch(e){status('Copy blocked by browser.',true)}
 });
 $('file').addEventListener('change',e=>{const f=[...e.target.files];e.target.value='';if(f.length)start(f)});
