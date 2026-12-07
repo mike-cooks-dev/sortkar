@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Label Sorter</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm warehouse tool, clear for ops staff
+   IDEA: a stack of thermal labels being sorted into piles
+   PICTURE: the drop zone itself, then the sorted piles list
+   COLOUR and TYPE: white ground, ink, one deep teal field, orange accent; Outfit + Inter
+   LAYOUT: one column, steps 1-2-3, results table below */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8eef6);--mut:light-dark(#5a6b80,#9fb0c4);--line:light-dark(#dfe6ee,#22344d);--teal:light-dark(#0f5f66,#3fb1ba);--acc:#ff7a1a;--card:light-dark(#f4f7fa,#112238)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:980px;margin:auto}
+h1{font:700 clamp(30px,5vw,44px)/1.05 Outfit,sans-serif;margin:0 0 8px;text-wrap:balance}
+h2{font:700 22px/1.2 Outfit,sans-serif;margin:0 0 12px}
+p.lead{color:var(--mut);margin:0 0 24px;max-width:62ch}
+.drop{display:block;border:2px dashed var(--teal);border-radius:14px;background:var(--card);padding:clamp(28px,6vw,56px) 20px;text-align:center;cursor:pointer;transition:background .2s}
+.drop.over{background:color-mix(in srgb,var(--teal) 14%,var(--bg))}
+.drop b{display:block;font:600 20px/1.3 Outfit,sans-serif;color:var(--teal)}
+.drop span{color:var(--mut);font-size:14px}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}
+.drop:focus-within{outline:3px solid var(--acc);outline-offset:3px}
+#status{margin:18px 0 0;font-weight:600;min-height:1.5em}
+#status.err{color:#d23a2a}
+.sum{display:flex;flex-wrap:wrap;gap:12px 28px;margin:22px 0}
+.sum div{font:700 34px/1 Outfit,sans-serif}.sum small{display:block;font:400 13px Inter,sans-serif;color:var(--mut);margin-top:4px}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0 26px}
+button{font:600 16px Inter,sans-serif;min-height:46px;padding:0 20px;border-radius:10px;border:0;background:var(--teal);color:#fff;cursor:pointer}
+button.sec{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mut);font-weight:600}
+td.n{text-align:right;font-weight:700;white-space:nowrap}td.pg{white-space:nowrap;color:var(--mut)}
+.prob{background:color-mix(in srgb,var(--acc) 14%,var(--bg));border-radius:10px;padding:12px 16px;margin:0 0 20px;font-size:14px}
+tr.hd td{background:var(--card);padding-top:14px;color:var(--teal)}
+.note{color:var(--mut);font-size:13px;margin-top:28px}
+[hidden]{display:none!important}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+<main class="band">
+  <h1>Label Sorter</h1>
+  <p class="lead">Drop the Shiprocket labels PDF. Labels with the exact same items and quantity come together, biggest groups first. Sorted by courier, then 30ml orders, then Discovery Sets separately. The PDF never leaves this computer.</p>
+
+  <label class="drop" id="drop">
+    <input type="file" id="file" accept="application/pdf">
+    <b>Drop the labels PDF here</b>
+    <span>or click to choose a file</span>
+  </label>
+  <p id="status" role="status">Loading tools…</p>
+
+  <section id="out" hidden>
+    <div class="sum" id="sum"></div>
+    <div class="btns">
+      <button id="dl">Download sorted labels PDF</button>
+      <button id="copy" class="sec">Copy pick list</button>
+    </div>
+    <div id="probs"></div>
+    <h2>Pick list</h2>
+    <table class="stack"><thead><tr><th>#</th><th>Orders</th><th>Label pages</th><th>Items in box</th></tr></thead><tbody id="rows"></tbody></table>
+  </section>
+  <p class="note">Order: courier → 30ml orders → Discovery Set orders → Mixed (30ml + Discovery). Same items and quantity sit together, biggest groups first. Labels that run onto a second page stay together. Unreadable labels go to "Check manually" at the end, never dropped.</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let result=null,dl=null;
+const status=(t,err)=>{$('status').textContent=t;$('status').className=err?'err':''};
+
+if(window.pdfjsLib){pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';status('Ready. Drop a PDF.')}
+else status('Could not load PDF tools. Check internet and reload.',true);
+const local={save:async({filename,data})=>{const u=URL.createObjectURL(data);const a=document.createElement('a');a.href=u;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000)}};
+if(window.claude&&claude.use)claude.use('downloads').then(d=>{dl=d||local}).catch(()=>{dl=local});else dl=local;
+
+/*PLAN-START*/
+const PLAN=(()=>{
+  const HEADER='ItemNameSKUQtyAmount';
+  const LINE=/^(.+?) (\S+) (\d+) Rs\.\s*([\d,]+(?:\.\d+)?)/;
+  const SECTIONS=['30ml','Discovery Set','Mixed (30ml + Discovery)'];
+  const CHECK='Check manually';
+  // pages: array (one per PDF page) of text lines, top to bottom
+  function plan(pages){
+    const labels=[],probs=[];
+    pages.forEach((lines,i)=>{
+      const h=lines.findIndex(l=>l.replace(/\s/g,'')===HEADER);
+      if(h<0){
+        if(labels.length&&!labels[labels.length-1].bad)labels[labels.length-1].pages.push(i);
+        else{labels.push({pages:[i],items:{},courier:CHECK,bad:true});probs.push(`Page ${i+1}: not a label`)}
+        return;
+      }
+      const items={},paid={};let bad=false;
+      for(const l of lines.slice(h+1)){
+        if(/^Invoice Number/i.test(l))break;
+        const m=l.match(LINE);
+        if(m){const n=m[1].trim();items[n]=(items[n]||0)+ +m[3];if(+m[4].replace(/,/g,'')>0)paid[n]=1}
+        else if(/Rs\.\s*\d/.test(l)&&!/Total/i.test(l)){bad=true;probs.push(`Page ${i+1}: could not read "${l}"`)}
+      }
+      if(!Object.keys(items).length){bad=true;probs.push(`Page ${i+1}: no items read`)}
+      const courier=(lines[0]||'').trim()||'Unknown courier';
+      labels.push({pages:[i],items,paid,courier:bad?CHECK:courier,bad});
+    });
+    // bucket: courier -> section -> combo
+    const tree=new Map();
+    for(const lb of labels){
+      let sec=CHECK;
+      if(!lb.bad){
+        const names=Object.keys(lb.items);
+        const ds=names.some(n=>/^Discovery Set/i.test(n));
+        const ml=names.some(n=>!/^Discovery Set/i.test(n)&&lb.paid[n]);
+        sec=ds&&ml?SECTIONS[2]:ds?SECTIONS[1]:SECTIONS[0];
+      }
+      const k=Object.keys(lb.items).sort().map(n=>`${n} x${lb.items[n]}`).join(' + ')||'(unreadable)';
+      if(!tree.has(lb.courier))tree.set(lb.courier,new Map());
+      const s=tree.get(lb.courier);if(!s.has(sec))s.set(sec,new Map());
+      const g=s.get(sec);if(!g.has(k))g.set(k,[]);g.get(k).push(lb);
+    }
+    const count=m=>[...m.values()].reduce((a,v)=>a+(v instanceof Map?count(v):v.length),0);
+    const couriers=[...tree.keys()].sort((a,b)=>(a===CHECK)-(b===CHECK)||count(tree.get(b))-count(tree.get(a))||a.localeCompare(b));
+    const order=[],rows=[];let n=0;
+    for(const c of couriers){
+      const secs=tree.get(c);
+      for(const sec of [...SECTIONS,CHECK]){
+        if(!secs.has(sec))continue;
+        const groups=[...secs.get(sec).entries()].sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0]));
+        rows.push({head:c===CHECK?CHECK:`${c} — ${sec}`,cnt:count(secs.get(sec)),a:n+1});
+        const hr=rows[rows.length-1];
+        for(const [k,lbs] of groups){
+          const a=n+1;
+          for(const lb of lbs)for(const p of lb.pages){order.push(p);n++}
+          rows.push({k,cnt:lbs.length,a,b:n});
+        }
+        hr.b=n;
+      }
+    }
+    // safety: every page exactly once
+    const seen=new Set(order);
+    const ok=order.length===pages.length&&seen.size===pages.length;
+    return {labels:labels.filter(l=>!l.bad).length,checks:labels.filter(l=>l.bad).length,rows,order,probs,ok,couriers:couriers.filter(c=>c!==CHECK)};
+  }
+  return {plan};
+})();
+/*PLAN-END*/
+
+async function pageLines(page){
+  const tc=await page.getTextContent();
+  const rows=new Map();
+  for(const it of tc.items){
+    if(!it.str||!it.str.trim())continue;
+    const y=Math.round(it.transform[5]/2);
+    if(!rows.has(y))rows.set(y,[]);
+    rows.get(y).push(it);
+  }
+  page.cleanup();
+  return [...rows.entries()].sort((a,b)=>b[0]-a[0])
+    .map(([,its])=>its.sort((a,b)=>a.transform[4]-b.transform[4]).map(i=>i.str.trim()).join(' ').replace(/\s+/g,' ').trim());
+}
+
+async function run(file){
+  $('out').hidden=true;result=null;
+  try{
+    status('Reading '+file.name+'…');
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    const doc=await pdfjsLib.getDocument({data:bytes.slice()}).promise;
+    const pages=[];
+    for(let i=1;i<=doc.numPages;i++){
+      if(i%25===0)status(`Reading page ${i} of ${doc.numPages}…`);
+      pages.push(await pageLines(await doc.getPage(i)));
+    }
+    const total=doc.numPages;doc.destroy();
+    const r=PLAN.plan(pages);
+    if(!r.ok){status(`Safety check failed: page count mismatch. Do not print, send this PDF to Jayesh.`,true);return}
+    status('Building sorted PDF…');
+    const src=await PDFLib.PDFDocument.load(bytes);
+    if(src.getPageCount()!==total){status('Safety check failed: page count mismatch.',true);return}
+    const outDoc=await PDFLib.PDFDocument.create();
+    (await outDoc.copyPages(src,r.order)).forEach(p=>outDoc.addPage(p));
+    if(outDoc.getPageCount()!==total){status('Safety check failed: output pages missing.',true);return}
+    const outBytes=await outDoc.save();
+    result={name:file.name.replace(/\.pdf$/i,'')+'_SORTED.pdf',bytes:outBytes,...r,pages:total};
+    show(result);
+    status(`Done. ${r.labels} labels sorted, all ${total} pages checked.`+(r.checks?` ${r.checks} need manual check.`:''));
+  }catch(e){console.error(e);status('Could not read this PDF: '+(e.message||e),true)}
+}
+
+function show(r){
+  $('sum').innerHTML=`<div>${r.labels}<small>orders</small></div><div>${r.couriers.length}<small>couriers</small></div><div>${r.pages}<small>label pages</small></div>`+(r.checks?`<div style="color:var(--acc)">${r.checks}<small>check manually</small></div>`:'');
+  let i=0;
+  $('rows').innerHTML=r.rows.map(s=>s.head
+    ?`<tr class="hd"><td colspan="4"><b>${esc(s.head)}</b> · ${s.cnt} orders · pages ${s.a}–${s.b}</td></tr>`
+    :`<tr><td>${++i}</td><td class="n">${s.cnt}</td><td class="pg">${s.a===s.b?s.a:s.a+'–'+s.b}</td><td>${esc(s.k)}</td></tr>`).join('');
+  $('probs').innerHTML=r.probs.length?`<div class="prob"><b>Check these pages (they are in the "Check manually" section at the end):</b><br>${r.probs.slice(0,30).map(esc).join('<br>')}</div>`:'';
+  $('out').hidden=false;
+}
+
+$('dl').addEventListener('click',async()=>{
+  if(!result)return;
+  try{await dl.save({filename:result.name,data:new Blob([result.bytes],{type:'application/pdf'})});status('Saved '+result.name)}
+  catch(e){status('Download cancelled or blocked.',true)}
+});
+$('copy').addEventListener('click',async()=>{
+  if(!result)return;
+  let i=0;
+  const t=result.rows.map(s=>s.head?`\n== ${s.head} (${s.cnt} orders, pages ${s.a}-${s.b}) ==`:`${++i}. ${s.cnt} orders (pages ${s.a}-${s.b}): ${s.k}`).join('\n').trim();
+  try{await navigator.clipboard.writeText(t);status('Pick list copied.')}catch(e){status('Copy blocked by browser.',true)}
+});
+$('file').addEventListener('change',e=>{const f=e.target.files[0];if(f)run(f);e.target.value=''});
+const d=$('drop');
+['dragenter','dragover'].forEach(ev=>d.addEventListener(ev,e=>{e.preventDefault();d.classList.add('over')}));
+['dragleave','drop'].forEach(ev=>d.addEventListener(ev,e=>{e.preventDefault();d.classList.remove('over')}));
+d.addEventListener('drop',e=>{const f=[...e.dataTransfer.files].find(f=>/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name));if(f)run(f);else status('Please drop a PDF file.',true)});
+}
+</script>
+</body></html>
