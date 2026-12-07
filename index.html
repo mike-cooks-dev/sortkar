@@ -45,11 +45,11 @@ tr.hd td{background:var(--card);padding-top:14px;color:var(--teal)}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
 <main class="band">
   <h1>SortKar</h1>
-  <p class="lead">Drop the Shiprocket labels PDF. SortKar puts every label in sequence: courier first, then category, then orders with the exact same items and quantity together. The PDF never leaves this computer.</p>
+  <p class="lead">Drop the Shiprocket labels PDF or ZIP (as Shiprocket downloads it). SortKar puts every label in sequence: courier first, then category, then orders with the exact same items and quantity together. The PDF never leaves this computer.</p>
 
   <label class="drop" id="drop">
-    <input type="file" id="file" accept="application/pdf">
-    <b>Drop the labels PDF here</b>
+    <input type="file" id="file" accept=".pdf,.zip,application/pdf,application/zip" multiple>
+    <b>Drop the labels PDF or ZIP here</b>
     <span>or click to choose a file</span>
   </label>
   <p id="status" role="status">Loading tools…</p>
@@ -67,6 +67,7 @@ tr.hd td{background:var(--card);padding-top:14px;color:var(--teal)}
   <p class="note">Sequence: Courier → 30ml perfumes → Discovery Sets (10ml) → Gift Sets → Home Fragrances → Mixed orders (more than one category) → Check manually. Inside each category, the same items and quantity sit together, biggest groups first. Free items (like Magic Charcoal) ride along with the order. Labels that run onto a second page stay together, and unreadable labels go to "Check manually" at the end, never dropped.</p>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
@@ -166,11 +167,44 @@ async function pageLines(page){
     .map(([,its])=>its.sort((a,b)=>a.transform[4]-b.transform[4]).map(i=>i.str.trim()).join(' ').replace(/\s+/g,' ').trim());
 }
 
-async function run(file){
+const isPdf=f=>/\.pdf$/i.test(f.name)||f.type==='application/pdf';
+const isZip=f=>/\.zip$/i.test(f.name)||/zip/.test(f.type);
+async function collect(files){
+  const pdfs=[];
+  for(const f of files){
+    if(isPdf(f))pdfs.push({name:f.name,bytes:new Uint8Array(await f.arrayBuffer())});
+    else if(isZip(f)){
+      status('Opening '+f.name+'…');
+      const z=await JSZip.loadAsync(f);
+      const names=Object.keys(z.files).filter(n=>/\.pdf$/i.test(n)&&!z.files[n].dir&&!/(^|\/)(__MACOSX|\.)/.test(n))
+        .sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+      for(const n of names)pdfs.push({name:n,bytes:await z.files[n].async('uint8array')});
+    }
+  }
+  return pdfs;
+}
+async function start(files){
+  try{
+    const list=[...files];
+    if(!list.some(f=>isPdf(f)||isZip(f))){status('Please drop a PDF or ZIP file.',true);return}
+    const pdfs=await collect(list);
+    if(!pdfs.length){status('No PDF found inside.',true);return}
+    let bytes=pdfs[0].bytes;
+    if(pdfs.length>1){
+      status(`Joining ${pdfs.length} PDFs…`);
+      const m=await PDFLib.PDFDocument.create();
+      for(const p of pdfs){const s=await PDFLib.PDFDocument.load(p.bytes);(await m.copyPages(s,s.getPageIndices())).forEach(pg=>m.addPage(pg))}
+      bytes=await m.save();
+    }
+    const base=list[0].name.replace(/\.(pdf|zip)$/i,'');
+    await run(bytes,list.length===1&&!isZip(list[0])?base:'SortKar_'+new Date().toLocaleDateString('en-CA'));
+  }catch(e){console.error(e);status('Could not open this file: '+(e.message||e),true)}
+}
+
+async function run(bytes,base){
   $('out').hidden=true;result=null;
   try{
-    status('Reading '+file.name+'…');
-    const bytes=new Uint8Array(await file.arrayBuffer());
+    status('Reading labels…');
     const doc=await pdfjsLib.getDocument({data:bytes.slice()}).promise;
     const pages=[];
     for(let i=1;i<=doc.numPages;i++){
@@ -187,7 +221,7 @@ async function run(file){
     (await outDoc.copyPages(src,r.order)).forEach(p=>outDoc.addPage(p));
     if(outDoc.getPageCount()!==total){status('Safety check failed: output pages missing.',true);return}
     const outBytes=await outDoc.save();
-    result={name:file.name.replace(/\.pdf$/i,'')+'_SORTED.pdf',bytes:outBytes,...r,pages:total};
+    result={name:base+'_SORTED.pdf',bytes:outBytes,...r,pages:total};
     show(result);
     status(`Done. ${r.labels} labels sorted, all ${total} pages checked.`+(r.checks?` ${r.checks} need manual check.`:''));
   }catch(e){console.error(e);status('Could not read this PDF: '+(e.message||e),true)}
@@ -214,11 +248,11 @@ $('copy').addEventListener('click',async()=>{
   const t=result.rows.map(s=>s.head?`\n== ${s.head} (${s.cnt} orders, pages ${s.a}-${s.b}) ==`:`${++i}. ${s.cnt} orders (pages ${s.a}-${s.b}): ${s.k}`).join('\n').trim();
   try{await navigator.clipboard.writeText(t);status('Pick list copied.')}catch(e){status('Copy blocked by browser.',true)}
 });
-$('file').addEventListener('change',e=>{const f=e.target.files[0];if(f)run(f);e.target.value=''});
+$('file').addEventListener('change',e=>{const f=[...e.target.files];e.target.value='';if(f.length)start(f)});
 const d=$('drop');
 ['dragenter','dragover'].forEach(ev=>d.addEventListener(ev,e=>{e.preventDefault();d.classList.add('over')}));
 ['dragleave','drop'].forEach(ev=>d.addEventListener(ev,e=>{e.preventDefault();d.classList.remove('over')}));
-d.addEventListener('drop',e=>{const f=[...e.dataTransfer.files].find(f=>/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name));if(f)run(f);else status('Please drop a PDF file.',true)});
+d.addEventListener('drop',e=>{const f=[...e.dataTransfer.files];if(f.length)start(f)});
 }
 </script>
 </body></html>
