@@ -64,7 +64,7 @@ tr.hd td{background:var(--card);padding-top:14px;color:var(--teal)}
     <h2>Pick list</h2>
     <table class="stack"><thead><tr><th>#</th><th>Orders</th><th>Label pages</th><th>Items in box</th></tr></thead><tbody id="rows"></tbody></table>
   </section>
-  <p class="note">Sequence: Courier → 30ml perfumes → Discovery Sets (10ml) → Gift Sets → Home Fragrances → Mixed orders (more than one category) → Check manually. Inside each category, the same items and quantity sit together, biggest groups first. Free items (like Magic Charcoal) ride along with the order. Labels that run onto a second page stay together, and unreadable labels go to "Check manually" at the end, never dropped.</p>
+  <p class="note">Sequence: Courier → 30ml Car Perfumes → Combos (Aroma Galore, Fruity Punch, Divine Luxury, Arabian Desert) → Discovery Sets (10ml) → Gift Sets → Home Fragrance (Ice Cream Sprays) → Mixed orders (more than one category) → Check manually. Inside each category, the same items and quantity sit together, biggest groups first. Free items (like Magic Charcoal) ride along with the order. Labels that run onto a second page stay together, and unreadable labels go to "Check manually" at the end, never dropped.</p>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -86,9 +86,15 @@ if(window.claude&&claude.use)claude.use('downloads').then(d=>{dl=d||local}).catc
 const PLAN=(()=>{
   const HEADER='ItemNameSKUQtyAmount';
   const LINE=/^(.+?) (\S+) (\d+) Rs\.\s*([\d,]+(?:\.\d+)?)/;
-  const CATS=[['Discovery Set',/discovery/i],['Gift Set',/gift|hamper|combo box/i],['Home Fragrance',/home|diffuser|reed|room|candle|car freshener|car perfume|linen|air freshener/i]];
-  const catOf=n=>{for(const [c,re] of CATS)if(re.test(n))return c;return '30ml'};
-  const SECTIONS=['30ml','Discovery Set','Gift Set','Home Fragrance','Mixed'];
+  // Categories from bombaymusk.com. Checked top to bottom; anything else = 30ml car perfume.
+  const CATS=[
+    ['Discovery Set',/discovery/i],
+    ['Gift Set',/gift|hamper/i],
+    ['Home Fragrance (Ice Cream Spray)',/ice ?cream|home fragrance|diffuser|reed|room spray|candle/i],
+    ['Combo',/combo|aroma galore|fruity punch|divine luxury|arabian desert/i]];
+  const ML='30ml Car Perfume';
+  const catOf=n=>{for(const [c,re] of CATS)if(re.test(n))return c;return ML};
+  const SECTIONS=[ML,'Combo','Discovery Set','Gift Set','Home Fragrance (Ice Cream Spray)','Mixed'];
   const CHECK='Check manually';
   // pages: array (one per PDF page) of text lines, top to bottom
   function plan(pages){
